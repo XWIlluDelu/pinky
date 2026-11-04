@@ -2,7 +2,7 @@
 
 Pinky is a small GNOME Shell 50–51 / Wayland extension for keeping reference windows in place or visible above other windows. Geometry pinning and always-on-top are independent controls.
 
-Version 0.1.1 is the first preview release from this standalone repository. GNOME 50 is the minimum version: Pinky uses window size-limit APIs introduced in Mutter 50 to release pins when application constraints change.
+The current preview version is 0.1.0. GNOME 50 is the minimum version: Pinky uses window size-limit APIs introduced in Mutter 50 to release pins when application constraints change.
 
 ![Red, blue and purple status borders on three example windows](screenshot.png)
 
@@ -66,7 +66,7 @@ gsettings --schemadir "$schema" \
 
 Pinky was previously maintained in `my-linux-setup/extras/pinky`. Its UUID (`pinky@xwilludelu.github.io`) and settings schema are unchanged, so updating from that release preserves existing shortcuts and border settings.
 
-Download the [Pinky 0.1.1 installation ZIP](https://github.com/XWIlluDelu/pinky/releases/download/v0.1.1/pinky%40xwilludelu.github.io.shell-extension.zip) from the [preview release](https://github.com/XWIlluDelu/pinky/releases/tag/v0.1.1). In the directory containing the download, run:
+Download the [Pinky 0.1.0 installation ZIP](https://github.com/XWIlluDelu/pinky/releases/download/v0.1.0/pinky%40xwilludelu.github.io.shell-extension.zip) from the [preview release](https://github.com/XWIlluDelu/pinky/releases/tag/v0.1.0). In the directory containing the download, run:
 
 ```bash
 gnome-extensions install --force pinky@xwilludelu.github.io.shell-extension.zip
@@ -105,7 +105,7 @@ bash tests/run.sh dist/pinky@xwilludelu.github.io.shell-extension.zip
 
 The test installs the ZIP unchanged into a temporary home, then starts a headless compositor on a private session bus with in-memory settings. It does not change the installed extension or the running desktop. Real GTK4 Wayland windows, keyboard/titlebar/edge input and screenshot pixels check pinning, held shortcuts, border appearance (including mixed-scale monitors, 150% logical and 200% physical scaling), size limits, fullscreen transitions, display/work area changes and disable/enable cleanup.
 
-The standalone 0.1.1 installation ZIP passed the integration test on GNOME Shell/Mutter 51.0. Before the repository split, release verification passed on 50.5, 51.0 and 51.1. Additional checks on 50.5 covered Chrome and Qt Wayland windows, XWayland windows, minimizing, workspace changes, and moving windows between monitors with different scales.
+The integration test passed on GNOME Shell/Mutter 51.0 after moving to the standalone repository. Before the repository split, release verification passed on 50.5, 51.0 and 51.1. Additional checks on 50.5 covered Chrome and Qt Wayland windows, XWayland windows, minimizing, workspace changes, and moving windows between monitors with different scales.
 
 ## License and feedback
 
