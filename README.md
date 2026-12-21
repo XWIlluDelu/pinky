@@ -14,15 +14,17 @@ A **red** border means the window is locked, **blue** means Always on Top, and *
 
 ## Install or update
 
-Choose **one** installation method. The [0.1.0 preview](https://github.com/XWIlluDelu/pinky/releases/tag/v0.1.0) uses GSettings and has no preferences window. For the new preferences window, [build from source](#from-source).
-
 ### From a release
 
-Download the `.shell-extension.zip` asset from [Releases](https://github.com/XWIlluDelu/pinky/releases). From the download directory, run
+Download [Pinky 0.2.0](https://github.com/XWIlluDelu/pinky/releases/download/v0.2.0/pinky%40xwilludelu.github.io.shell-extension.zip) for GNOME Shell 50 or 51 on Wayland. This release adds a preferences window and preserves shortcuts and border settings from the 0.1.0 preview.
+
+In the download directory, run
 
 ```sh
 gnome-extensions install --force pinky@xwilludelu.github.io.shell-extension.zip
 ```
+
+Skip to [Enable Pinky](#enable-pinky) after installation.
 
 ### From source
 
@@ -40,8 +42,6 @@ After either installation, **log out and back in**, then run
 ```sh
 gnome-extensions enable pinky@xwilludelu.github.io
 ```
-
-Upgrading preserves your shortcuts and border settings.
 
 ## Preferences
 
