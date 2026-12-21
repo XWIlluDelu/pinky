@@ -12,7 +12,7 @@ trap 'rm -r -- "$test_dir"' EXIT
 if (($#)); then
     bundle="$(realpath -- "$1")"
 else
-    gnome-extensions pack --extra-source=LICENSE --out-dir="$test_dir" "$root"
+    "$root/pack.sh" "$test_dir"
     bundle="$test_dir/pinky@xwilludelu.github.io.shell-extension.zip"
 fi
 
@@ -69,7 +69,7 @@ cleanup() {
 }
 trap cleanup EXIT
 export WAYLAND_DISPLAY=pinky-test
-timeout 90s python3 "$root/tests/integration.py"
+timeout 120s python3 "$root/tests/integration.py"
 # Catch extension exceptions from asynchronous handlers as well as test failures.
-if grep -F "pinky@xwilludelu.github.io/extension.js" "$tmp/shell.log"; then exit 1; fi
+if grep -E 'pinky@xwilludelu[.]github[.]io/[^ ]+[.]js' "$tmp/shell.log"; then exit 1; fi
 SESSION

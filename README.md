@@ -14,7 +14,7 @@ The current preview version is 0.1.0. GNOME 50 is the minimum version: Pinky use
 | `Super+Shift+T` | Toggle always-on-top on the focused window |
 | `Super+Shift+U` | Unpin every pinned window; leave always-on-top unchanged |
 
-Holding a shortcut acts once. A 1px inset border at 65% opacity shows the state: **red** for pinned, **blue** for always-on-top, **purple** for both. Changes through the Shell's window menu update the border too. The border follows the window's stacking and visibility, including when maximized or fullscreen. Pinky supports normal windows, dialogs and utility windows; it ignores toolbars, menus, docks and other app-owned overlays. This keeps transparent always-on-top overlays (such as Typeless's status window) from acquiring a visible rectangular border.
+Holding a shortcut acts once. A 1px inset border at 65% opacity shows the state: **red** for pinned, **blue** for always-on-top, **purple** for both. Changes through the Shell's window menu update the border too. The border follows the window's stacking and visibility, including when maximized or fullscreen. Pinky supports normal windows, dialogs and utility windows. It ignores toolbars, menus and docks. Attached dialogs move with their parents and cannot be pinned independently. Restore a maximized window before toggling always-on-top.
 
 ### What pinning preserves
 
@@ -86,8 +86,7 @@ The extension should report `State: ACTIVE`.
 From the repository root, build and install the ZIP with `gnome-extensions` and `glib-compile-schemas` available:
 
 ```bash
-mkdir -p dist
-gnome-extensions pack --force --extra-source=LICENSE --out-dir=dist .
+./pack.sh
 gnome-extensions install --force dist/pinky@xwilludelu.github.io.shell-extension.zip
 ```
 

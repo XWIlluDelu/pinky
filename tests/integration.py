@@ -82,8 +82,11 @@ def key(keys, hold=0.08):
     pump(0.4)
 
 
-def window(title="Pinky behavior test"):
+def window(title="Pinky behavior test", parent=None):
     w = Gtk.Window(title=title, default_width=500, default_height=300)
+    if parent is not None:
+        w.set_transient_for(parent)
+        w.set_modal(True)
     w.set_child(Gtk.Label(label="Window content"))
     w.present()
     pump(0.5)
@@ -149,7 +152,7 @@ def test_toggles_and_borders():
         global.noticeSignals = [];
         global.trayId = global.testMain.messageTray.connect("source-added", (_tray, source) => {
             const id = source.connect("notification-added", (_source, notice) => {
-                if (notice.title === "PINNED 📌" || notice.title === "UNPINNED")
+                if (notice.body === global.testWin.title)
                     global.pinNotices++;
             });
             global.noticeSignals.push([source, id]);
@@ -194,92 +197,111 @@ def test_toggles_and_borders():
     print("PASS: held shortcuts, independent controls and visible borders", flush=True)
 
 
-def test_overlay_window_policy():
-    w = window("Pinky window policy test")
-    # Exercise the policy against a real window/actor. GTK4's Wayland API
-    # cannot request TOOLBAR, so override the type getter in this test only.
-    js(f"""
-        global.policyExtension=global.testMain.extensionManager.lookup({json.dumps(UUID)}).stateObj;
-        global.originalTypeGetter=global.testWin.get_window_type;
-        global.testWin.make_above();
-        true
-    """)
+def test_stacking():
+    other = window("Other window")
+    js("global.other=global.testWin;global.other.move_frame(false,200,220);true")
+    w = window()
+    js("global.testWin.maximize();true")
+    pump(0.6)
+    assert js("global.testWin.is_maximized()")
+    key([SUPER, SHIFT, T])
+    assert not js("global.testWin.is_above()"), "maximized window got a misleading above flag"
+    js("global.testWin.unmaximize();true")
+    pump(0.5)
+    js("global.testWin.move_frame(false,150,180);true")
+    key([SUPER, SHIFT, T])
+    js("global.testMain.activateWindow(global.other);true")
+    wait_for(lambda: js("global.display.focus_window===global.other"), "focus overlapping window")
+    pump(0.3)
+    assert js("""global.display.sort_windows_by_stacking(
+        [global.testWin, global.other])[1] === global.testWin"""), "ordinary window covered the always-on-top window"
     border(BLUE)
+    close(w)
+    other.destroy()
+    print("PASS: maximized shortcut refused, restored window stays above another focused window", flush=True)
+
+
+def test_attached_dialog():
+    parent = window("Parent window")
+    js("global.parentWin=global.testWin;global.parentWin.move_frame(false,150,180);true")
+    dialog = window("Attached dialog", parent)
+    assert js("global.testWin.is_attached_dialog()")
+    before = rect()
+    edges = edge_pixels()
+    key([SUPER, SHIFT, P])
+    assert edge_pixels() == edges, "attached dialog falsely marked as pinned"
+    js("global.parentWin.move_frame(false,410,390);true")
+    wait_for(lambda: rect() != before, "attached dialog must follow its parent")
+    close(dialog)
+    parent.destroy()
+    print("PASS: attached dialog follows the parent without a false pin indicator", flush=True)
+
+
+def test_overlay_window_policy():
+    w = window()
+    original = edge_pixels()
+    js("global.testWin.make_above();true")
+    border(BLUE)
+    # GTK4 cannot request TOOLBAR. Simulate the type change on a real actor.
     js("""
         global.testWin.get_window_type=()=>imports.gi.Meta.WindowType.TOOLBAR;
-        global.policyExtension._syncAbove(global.testWin);
+        global.testWin.notify("window-type");
         true
     """)
-    assert js("!global.policyExtension._framed.has(global.testWin)"), "toolbar must not be framed"
-    assert js("global.testWin.is_above()"), "ignore overlay without changing app's above state"
-    js("""
-        global.policyExtension._togglePin(global.testWin);
-        global.policyExtension._toggleAbove(global.testWin);
-        true
-    """)
-    assert js("!global.policyExtension._framed.has(global.testWin) && global.testWin.is_above()")
-    assert js("""
-        (() => {
-            const Meta=imports.gi.Meta;
-            for (const type of [Meta.WindowType.DOCK, Meta.WindowType.DESKTOP,
-                                Meta.WindowType.MENU, Meta.WindowType.TOOLTIP,
-                                Meta.WindowType.NOTIFICATION]) {
-                global.testWin.get_window_type=()=>type;
-                if (global.policyExtension._supportsWindow(global.testWin)) return false;
-            }
-            for (const type of [Meta.WindowType.NORMAL, Meta.WindowType.DIALOG,
-                                Meta.WindowType.MODAL_DIALOG, Meta.WindowType.UTILITY]) {
-                global.testWin.get_window_type=()=>type;
-                if (!global.policyExtension._supportsWindow(global.testWin)) return false;
-            }
-            return true;
-        })()
-    """), "application windows only"
-    js("""
-        global.testWin.get_window_type=global.originalTypeGetter;
-        global.policyExtension._syncAbove(global.testWin);
-        true
-    """)
+    key([SUPER, SHIFT, P])
+    key([SUPER, SHIFT, T])
+    assert js("global.testWin.is_above()"), "app-owned above flag changed"
+    assert edge_pixels() == original, "toolbar must not be framed"
+    js('delete global.testWin.get_window_type;global.testWin.notify("window-type");true')
     border(BLUE)
-    w.destroy()
-    pump()
+    close(w)
     print("PASS: overlays ignored without changing above; normal window borders restored", flush=True)
+
+
+def test_binding_ownership():
+    w = window()
+    extension("DisableExtension")
+    js("""
+        global.otherCalls = 0;
+        global.testMain.wm.addKeybinding("pin-key", global.pinkySettings,
+            imports.gi.Meta.KeyBindingFlags.IGNORE_AUTOREPEAT,
+            imports.gi.Shell.ActionMode.NORMAL, () => global.otherCalls++)
+    """)
+    extension("EnableExtension")
+    key([SUPER, SHIFT, P])
+    assert js("global.otherCalls === 1"), "existing binding was replaced"
+    extension("DisableExtension")
+    key([SUPER, SHIFT, P])
+    assert js("global.otherCalls === 2"), "Pinky removed another owner's binding"
+    js('global.testMain.wm.removeKeybinding("pin-key");true')
+    extension("EnableExtension")
+    close(w)
+    print("PASS: other owner keeps its binding through enable and disable", flush=True)
 
 
 def test_border_settings():
     w = window()
     key([SUPER, SHIFT, P])
     before = rect()
-    js("""
-        const {Gio} = imports.gi;
-        const source = Gio.SettingsSchemaSource.new_from_directory(
-            GLib.build_filenamev([GLib.get_user_data_dir(), "gnome-shell", "extensions",
-                                  "pinky@xwilludelu.github.io", "schemas"]),
-            Gio.SettingsSchemaSource.get_default(), false);
-        global.borderSettings = new Gio.Settings({
-            settings_schema: source.lookup("org.gnome.shell.extensions.pinky", false),
-        });
-        global.borderSettings.set_double("border-opacity", 1.0);
-        true
-    """)
+    js('global.pinkySettings.set_double("border-opacity", 1.0);true')
     opaque = border(RED)
-    js('global.borderSettings.set_double("border-opacity", 0.0);true')
+    js('global.pinkySettings.set_double("border-opacity", 0.0);true')
     hidden = edge_pixels()
     js("global.testWin.move_frame(false,200,180);true")
     same_rect(before, "hiding a border must not unpin its window")
-    js('global.borderSettings.set_double("border-opacity", 0.5);true')
+    js('global.pinkySettings.set_double("border-opacity", 0.5);true')
     faint = border(RED)
     for full, half, background in zip(opaque, faint, hidden):
         full_contrast = sum(abs(a - b) for a, b in zip(full, background))
         half_contrast = sum(abs(a - b) for a, b in zip(half, background))
         assert 10 < half_contrast < full_contrast, ("opacity must soften the border", full, half, background)
-    js('global.borderSettings.set_string("pin-color", "not-a-color");true')
+    js('global.pinkySettings.set_string("pin-color", "not-a-color");true')
     border(RED)  # A malformed setting retains the default state indicator.
     js("""
-        global.borderSettings.set_int("border-width", 3);
-        global.borderSettings.set_string("pin-color", "#44cc88");
-        global.borderSettings.set_string("above-color", "#ef4444");
-        global.borderSettings.set_string("both-color", "#3b82f6");
+        global.pinkySettings.set_int("border-width", 3);
+        global.pinkySettings.set_string("pin-color", "#44cc88");
+        global.pinkySettings.set_string("above-color", "#ef4444");
+        global.pinkySettings.set_string("both-color", "#3b82f6");
         true
     """)
     border(GREEN, inset=2)  # A third row/column is now visibly part of the border.
@@ -289,7 +311,7 @@ def test_border_settings():
     border(RED, inset=2)
     js("""
         for (const key of ["border-width", "border-opacity", "pin-color", "above-color", "both-color"])
-            global.borderSettings.reset(key);
+            global.pinkySettings.reset(key);
         true
     """)
     border(BLUE)
@@ -374,11 +396,11 @@ def test_fullscreen_transitions():
         js("global.testWin.move_frame(false,150,160);true")
         pump(0.3)
         floating = rect()
+        key([SUPER, SHIFT, T])
         if maximized:
             js("global.testWin.maximize();true")
             pump(0.5)
         before = rect()
-        key([SUPER, SHIFT, T])
         key([SUPER, SHIFT, P])
         w.fullscreen()
         wait_for(lambda: js("global.testWin.is_fullscreen()"), "enter fullscreen")
@@ -516,13 +538,24 @@ if __name__ == "__main__":
     from gi.repository import Gtk
     Gtk.init()
     js("""
-        new imports.gi.Gio.Settings({schema_id: "org.gnome.desktop.notifications"})
+        const {Gio} = imports.gi;
+        new Gio.Settings({schema_id: "org.gnome.desktop.notifications"})
             .set_boolean("show-banners", false);
         global.testMain.messageTray.getSources().forEach(source => source.destroy());
+        const source = Gio.SettingsSchemaSource.new_from_directory(
+            GLib.build_filenamev([GLib.get_user_data_dir(), "gnome-shell", "extensions",
+                                  "pinky@xwilludelu.github.io", "schemas"]),
+            Gio.SettingsSchemaSource.get_default(), false);
+        global.pinkySettings = new Gio.Settings({
+            settings_schema: source.lookup("org.gnome.shell.extensions.pinky", false),
+        });
         true
     """)
     test_toggles_and_borders()
+    test_stacking()
+    test_attached_dialog()
     test_overlay_window_policy()
+    test_binding_ownership()
     test_border_settings()
     test_geometry()
     test_constraints_and_lifecycle()
