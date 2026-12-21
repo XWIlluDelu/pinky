@@ -9,6 +9,8 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {BorderColor, readColor} from './settings.js';
+
 function fitsSizeLimits(win, pin) {
     // Mutter applies size hints to the client, excluding server decorations.
     if (pin.fullscreen)
@@ -84,11 +86,11 @@ export class WindowState {
         const win = this._win;
         if (this.pinned) {
             this.unpin();
-            Main.notify('Window unpinned', win.title);
+            Main.notify('Window unlocked', win.title);
             return;
         }
         if (win.is_attached_dialog()) {
-            Main.notify('Cannot pin this dialog', 'Its position is controlled by the parent window.');
+            Main.notify('Cannot lock this dialog', 'Its position is controlled by the parent window.');
             return;
         }
 
@@ -113,7 +115,7 @@ export class WindowState {
         this._syncFrame();
         this._restore();
         if (this.pinned)
-            Main.notify('Window pinned', win.title);
+            Main.notify('Window locked', win.title);
     }
 
     workAreaChanged() {
@@ -158,12 +160,12 @@ export class WindowState {
         // Forcing fullscreen back here overwrites Mutter's saved floating size.
         if (pin.fullscreen !== win.is_fullscreen()) {
             this.unpin();
-            Main.notify('Window unpinned', `${win.title}: fullscreen changed`);
+            Main.notify('Window unlocked', `${win.title}: fullscreen changed`);
             return;
         }
         if (!fitsSizeLimits(win, pin)) {
             this.unpin();
-            Main.notify('Window unpinned', `${win.title}: application size limits changed`);
+            Main.notify('Window unlocked', `${win.title}: application size limits changed`);
             return;
         }
 
@@ -222,11 +224,10 @@ export class WindowState {
     }
 
     _restyle() {
-        const state = this.pinned ? (this._win.is_above() ? 'both' : 'pin') : 'above';
-        const key = `${state}-color`;
-        const value = this._settings.get_string(key);
-        const color = /^#[0-9a-f]{6}$/i.test(value)
-            ? value : this._settings.get_default_value(key).unpack();
+        const key = this.pinned
+            ? (this._win.is_above() ? BorderColor.BOTH : BorderColor.PIN)
+            : BorderColor.ABOVE;
+        const color = readColor(this._settings, key);
         const width = this._settings.get_int('border-width');
         this._frame.style = `border: ${width}px solid ${color};`;
         this._frame.opacity = Math.round(255 * this._settings.get_double('border-opacity'));

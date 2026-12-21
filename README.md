@@ -2,7 +2,7 @@
 
 Pinky is a small GNOME Shell 50–51 / Wayland extension for keeping reference windows in place or visible above other windows. Geometry pinning and always-on-top are independent controls.
 
-The current preview version is 0.1.0. GNOME 50 is the minimum version: Pinky uses window size-limit APIs introduced in Mutter 50 to release pins when application constraints change.
+The 0.1.0 preview uses GSettings directly. Build from source for the preferences window. GNOME 50 is the minimum version: Pinky uses window size-limit APIs introduced in Mutter 50 to release pins when application constraints change.
 
 ![Red, blue and purple status borders on three example windows](screenshot.png)
 
@@ -32,35 +32,15 @@ Application size limits and display layout take precedence over a pin:
 
 Disabling the extension also releases pins, including on screen lock. Always-on-top is Mutter state and remains unchanged by all these releases.
 
-### Adjust the border
+## Preferences
 
-Appearance changes apply immediately to existing borders. Configure them with GSettings; there is no preferences UI.
+Open **Extensions → Pinky → Preferences** or run `gnome-extensions prefs pinky@xwilludelu.github.io`.
 
-| Setting | Values |
-|---|---|
-| `border-width` | 1–8 CSS pixels; default 1 |
-| `border-opacity` | 0.0–1.0; default 0.65. Zero hides borders without unpinning or changing always-on-top. |
-| `pin-color`, `above-color`, `both-color` | `#rrggbb` colors for the three states |
-
-For example, make the border fainter or use a muted orange for pinned windows:
-
-```bash
-schema="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/pinky@xwilludelu.github.io/schemas"
-gsettings --schemadir "$schema" set org.gnome.shell.extensions.pinky border-opacity 0.45
-gsettings --schemadir "$schema" set org.gnome.shell.extensions.pinky pin-color "'#d08770'"
-```
-
-Use `gsettings --schemadir "$schema" reset org.gnome.shell.extensions.pinky border-opacity` to restore the default opacity. Other appearance keys can be reset the same way.
-
-### Change shortcuts
-
-Set `pin-key`, `above-key` or `unpin-all-key` with GSettings, for example:
-
-```bash
-schema="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/pinky@xwilludelu.github.io/schemas"
-gsettings --schemadir "$schema" \
-  set org.gnome.shell.extensions.pinky pin-key "['<Super><Shift>p']"
-```
+- Select an action, press a combination with Ctrl, Alt or Super, then choose **Set**. **Disable** clears the shortcut. Press Esc to cancel.
+- GNOME may ask to let the preferences window capture system shortcuts. This lets you record combinations the desktop would otherwise handle. Capture ends when the shortcut dialog closes.
+- Pinky checks for duplicates among its three actions. If a shortcut has no effect, check for conflicts in GNOME’s Keyboard settings or other extensions.
+- Adjust the border width (1–8 px), opacity and three colors. Changes apply immediately. Setting opacity to 0% hides the borders while the controls keep working.
+- Use the reset button beside **Shortcuts** or **Borders** to restore that group’s defaults.
 
 ## Install or update
 

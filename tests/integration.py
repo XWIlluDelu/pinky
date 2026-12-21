@@ -2,6 +2,7 @@
 """Behavior checks against real GTK windows, Mutter input and rendered pixels."""
 import json
 import os
+import subprocess
 import time
 from pathlib import Path
 
@@ -141,6 +142,18 @@ def close(w):
     w.destroy()
     pump(0.3)
     assert js("!global.display.list_all_windows().includes(global.testWin)"), "window still managed"
+
+
+def test_preferences():
+    subprocess.run(["gnome-extensions", "prefs", UUID], check=True, timeout=10)
+    # The preferences service uses an error page with a different window title
+    # when an import fails or the extension does not provide a preferences page.
+    wait_for(lambda: js('global.display.focus_window?.title === "Pinky"'),
+             "GNOME failed to load Pinky preferences")
+    js("global.display.focus_window.delete(global.get_current_time());true")
+    wait_for(lambda: js('!global.display.list_all_windows().some(w => w.title === "Pinky")'),
+             "close Pinky preferences")
+    print("PASS: native preferences window opens and closes", flush=True)
 
 
 def test_toggles_and_borders():
@@ -551,6 +564,7 @@ if __name__ == "__main__":
         });
         true
     """)
+    test_preferences()
     test_toggles_and_borders()
     test_stacking()
     test_attached_dialog()

@@ -13,37 +13,37 @@
       <default>0.65</default>
       <range min="0.0" max="1.0"/>
       <summary>Border opacity</summary>
-      <description>Border opacity from 0 (hidden) to 1 (opaque). Does not change pin or always-on-top state.</description>
+      <description>Border opacity from 0 (hidden) to 1 (opaque). The window lock and Always on Top stay unchanged.</description>
     </key>
     <key name="pin-color" type="s">
       <default>'#ef4444'</default>
-      <summary>Pinned window color</summary>
-      <description>Border color for pinned windows in #rrggbb format.</description>
+      <summary>Locked</summary>
+      <description>Border color for locked windows in #rrggbb format.</description>
     </key>
     <key name="above-color" type="s">
       <default>'#3b82f6'</default>
-      <summary>Always-on-top window color</summary>
+      <summary>Always on Top</summary>
       <description>Border color for always-on-top windows in #rrggbb format.</description>
     </key>
     <key name="both-color" type="s">
       <default>'#8b5cf6'</default>
-      <summary>Pinned and always-on-top window color</summary>
-      <description>Border color for windows with both states in #rrggbb format.</description>
+      <summary>Both</summary>
+      <description>Border color for locked windows with Always on Top enabled, in #rrggbb format.</description>
     </key>
     <key name="pin-key" type="as">
       <default>['&lt;Super&gt;&lt;Shift&gt;p']</default>
-      <summary>Pin window shortcut</summary>
-      <description>Toggles the focused window's geometry pin. Side-tiled windows become floating at the same size and position. Pins release on fullscreen transitions, display or work area changes, or when application size limits no longer permit the saved rectangle.</description>
+      <summary>Lock Position and Size</summary>
+      <description>Locks or unlocks the focused window’s position and size. Attached dialogs follow their parent window.</description>
     </key>
     <key name="above-key" type="as">
       <default>['&lt;Super&gt;&lt;Shift&gt;t']</default>
-      <summary>Always-on-top shortcut</summary>
-      <description>Toggles always-on-top on the focused window.</description>
+      <summary>Toggle Always on Top</summary>
+      <description>Toggles Always on Top for the focused window.</description>
     </key>
     <key name="unpin-all-key" type="as">
       <default>['&lt;Super&gt;&lt;Shift&gt;u']</default>
-      <summary>Unpin all windows shortcut</summary>
-      <description>Unpins every currently pinned window at once.</description>
+      <summary>Unlock All Windows</summary>
+      <description>Unlocks the position and size of all windows. Always on Top stays unchanged.</description>
     </key>
   </schema>
 </schemalist>

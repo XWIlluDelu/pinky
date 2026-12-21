@@ -20,11 +20,21 @@ fi
 mkdir -p "$test_dir"/{home,config,cache,runtime}
 chmod 700 "$test_dir/runtime"
 
-# No service activation: exercise Shell without starting portal/automount daemons.
-cat > "$test_dir/bus.conf" <<'DBUS'
+# Allow only the native extension preferences service on the private bus.
+mkdir "$test_dir/services"
+service=dbus-1/services/org.gnome.Shell.Extensions.service
+IFS=: read -ra data_dirs <<< "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+for dir in "${data_dirs[@]}"; do
+    if [[ -f "$dir/$service" ]]; then
+        ln -s "$dir/$service" "$test_dir/services/"
+        break
+    fi
+done
+cat > "$test_dir/bus.conf" <<DBUS
 <busconfig>
   <type>session</type>
   <listen>unix:tmpdir=/tmp</listen>
+  <servicedir>$test_dir/services</servicedir>
   <policy context="default">
     <allow own="*"/>
     <allow send_destination="*"/>

@@ -1,9 +1,9 @@
 {
   "uuid": "pinky@xwilludelu.github.io",
   "name": "Pinky",
-  "description": "Pin window position and size, or keep windows always on top, with colored status borders.",
+  "description": "Lock a window’s position and size or keep it above other windows.\n\nSuper+Shift+P toggles the lock, Super+Shift+T toggles Always on Top, and Super+Shift+U unlocks all windows.",
   "shell-version": ["50", "51"],
   "url": "https://github.com/XWIlluDelu/pinky",
   "settings-schema": "org.gnome.shell.extensions.pinky",
-  "version-name": "0.1.0"
+  "version-name": "0.2.0 dev"
 }

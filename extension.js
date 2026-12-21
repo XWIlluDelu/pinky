@@ -11,6 +11,7 @@ import Shell from 'gi://Shell';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {Shortcut} from './settings.js';
 import {WindowState} from './window.js';
 
 export default class PinkyExtension extends Extension {
@@ -34,9 +35,9 @@ export default class PinkyExtension extends Extension {
             this._track(win);
 
         const focused = () => this._windows.get(global.display.focus_window);
-        this._bind('pin-key', () => focused()?.togglePin());
-        this._bind('above-key', () => focused()?.toggleAbove());
-        this._bind('unpin-all-key', () => this._unpinAll());
+        this._bind(Shortcut.PIN, () => focused()?.togglePin());
+        this._bind(Shortcut.ABOVE, () => focused()?.toggleAbove());
+        this._bind(Shortcut.UNPIN_ALL, () => this._unpinAll());
     }
 
     disable() {
@@ -86,7 +87,7 @@ export default class PinkyExtension extends Extension {
             }
         }
         if (count)
-            Main.notify('All windows unpinned', reason ?? `${count} window${count > 1 ? 's' : ''}`);
+            Main.notify('All windows unlocked', reason ?? `${count} window${count > 1 ? 's' : ''}`);
     }
 
     _workAreasChanged() {
@@ -98,6 +99,6 @@ export default class PinkyExtension extends Extension {
             }
         }
         if (released)
-            Main.notify('Windows unpinned', 'Desktop work area changed');
+            Main.notify('Windows unlocked', 'Desktop work area changed');
     }
 }
