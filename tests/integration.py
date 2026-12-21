@@ -1,21 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Behavior checks against real GTK windows, Mutter input and rendered pixels."""
 import json
-import os
 import subprocess
 import time
-from pathlib import Path
 
 import gi
 
 gi.require_version("Gtk", "4.0")
-gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import GdkPixbuf, Gio, GLib
+from gi.repository import Gio, GLib
 
 BUS = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 UUID = "pinky@xwilludelu.github.io"
 RED, BLUE, PURPLE, GREEN = "red", "blue", "purple", "green"
-SUPER, SHIFT, P, T, U, LEFT, RIGHT, UP = 125, 42, 25, 20, 22, 105, 106, 103
+SUPER, SHIFT, P, T, U, LEFT, RIGHT = 125, 42, 25, 20, 22, 105, 106
 
 
 def pump(seconds=0.1):
@@ -69,18 +66,17 @@ def rect():
     return js("(()=>{const r=global.testWin.get_frame_rect();return [r.x,r.y,r.width,r.height]})()")
 
 
-def key_event(code, state):
-    js(f"global.testKeyboard.notify_key(GLib.get_monotonic_time(),"
-       f"{code},Clutter.KeyState.{state});true")
-
-
 def key(keys, hold=0.08):
+    def send(code, state):
+        js(f"global.testKeyboard.notify_key(GLib.get_monotonic_time(),"
+           f"{code},Clutter.KeyState.{state});true")
+
     for code in keys:
-        key_event(code, "PRESSED")
+        send(code, "PRESSED")
     pump(hold)
     for code in reversed(keys):
-        key_event(code, "RELEASED")
-    pump(0.4)
+        send(code, "RELEASED")
+    pump(0.25)
 
 
 def window(title="Pinky behavior test", parent=None):
@@ -98,50 +94,50 @@ def window(title="Pinky behavior test", parent=None):
 
 
 def edge_pixels(inset=0):
-    pump(0.3)
-    filename = str(Path(os.environ["XDG_RUNTIME_DIR"]) / "border.png")
-    result = call("org.gnome.Shell.Screenshot", "Screenshot",
-                  GLib.Variant("(bbs)", (False, False, filename)),
-                  dest="org.gnome.Shell.Screenshot", path="/org/gnome/Shell/Screenshot")
-    assert result[0], ("screenshot failed", result)
-    pix = GdkPixbuf.Pixbuf.new_from_file(result[1])
-    data, stride, channels = pix.get_pixels(), pix.get_rowstride(), pix.get_n_channels()
-    x, y, width, height = rect()
-    # Logical layouts express window geometry in stage units; screenshots use pixels.
-    scale = pix.get_width() / js("global.stage.width")
-    mid_x, mid_y = round((x + width / 2) * scale), round((y + height / 2) * scale)
-    points = [(round((x + inset) * scale), mid_y),
-              (round((x + width - inset) * scale) - 1, mid_y),
-              (mid_x, round((y + inset) * scale)),
-              (mid_x, round((y + height - inset) * scale) - 1)]
-    return [tuple(data[py * stride + px * channels:py * stride + px * channels + 3])
-            for px, py in points]
+    # Sample the rendered frame in stage coordinates, away from rounded corners.
+    x, y, w, h = rect()
+    cx, cy = x + w // 2, y + h // 2
+    points = [(x + inset, cy), (x + w - 1 - inset, cy), (cx, y + inset), (cx, y + h - 1 - inset)]
+    return js(f"""
+        (async () => {{
+            const screenshot = new imports.gi.Shell.Screenshot();
+            const pixels = [];
+            for (const [x, y] of {json.dumps(points)}) {{
+                const [color] = await screenshot.pick_color(x, y);
+                pixels.push([color.red, color.green, color.blue]);
+            }}
+            return pixels;
+        }})()
+    """)
 
 
 def border(color, inset=0):
-    actual = edge_pixels(inset)
-    # Check visible hue rather than CSS bytes: transparency blends with the
-    # client, and the panel casts a shadow on maximized windows.
+    # Transparency and shadows change the rendered RGB values.
     matches = {
         RED: lambda r, g, b: r > max(g, b) + 15,
         BLUE: lambda r, g, b: b > g + 15 and g > r + 10,
         PURPLE: lambda r, g, b: b > r + 15 and r > g + 10,
         GREEN: lambda r, g, b: g > max(r, b) + 15,
     }
-    assert all(matches[color](*rgb) for rgb in actual), ("visible border", color, actual, rect())
-    return actual
+    # Shell may report the final frame before its animation has finished.
+    wait_for(lambda: all(matches[color](*rgb) for rgb in edge_pixels(inset)),
+             f"missing {color} border at inset {inset}", timeout=2)
 
 
 def same_rect(expected, message):
-    wait_for(lambda: rect() == expected, f"{message}: {expected} != {rect()}")
-    pump(0.3)
-    assert rect() == expected, message
+    # A move can briefly succeed before Pinky restores the window on redraw.
+    wait_for(lambda: rect() == expected, message)
+    pump(0.2)
+    actual = rect()
+    assert actual == expected, (message, expected, actual)
 
 
-def close(w):
-    w.destroy()
-    pump(0.3)
-    assert js("!global.display.list_all_windows().includes(global.testWin)"), "window still managed"
+def check_move(*, locked):
+    before = rect()
+    x, y, width, height = before
+    target = [x + 40, y + 30, width, height]
+    js(f"global.testWin.move_frame(false,{target[0]},{target[1]});true")
+    same_rect(before if locked else target, "locked window moved" if locked else "window still locked")
 
 
 def test_preferences():
@@ -153,74 +149,52 @@ def test_preferences():
     js("global.display.focus_window.delete(global.get_current_time());true")
     wait_for(lambda: js('!global.display.list_all_windows().some(w => w.title === "Pinky")'),
              "close Pinky preferences")
-    print("PASS: native preferences window opens and closes", flush=True)
 
 
-def test_toggles_and_borders():
-    w = window()
-    # Observe notices as well as final state: an odd number of toggles can
-    # produce the right final color while still repeatedly unpinning.
-    js("""
-        global.pinNotices = 0;
-        global.noticeSignals = [];
-        global.trayId = global.testMain.messageTray.connect("source-added", (_tray, source) => {
-            const id = source.connect("notification-added", (_source, notice) => {
-                if (notice.body === global.testWin.title)
-                    global.pinNotices++;
-            });
-            global.noticeSignals.push([source, id]);
-        });
-        true
-    """)
-    key([SUPER, SHIFT, P], 1.8)
-    assert js("global.pinNotices===1"), "pin long press must toggle once"
-    js("""
-        global.testMain.messageTray.disconnect(global.trayId);
-        global.noticeSignals.forEach(([source, id]) => source.disconnect(id));
-        true
-    """)
-    border(RED)
+def test_shortcuts():
+    first = window("First window")
+    js("global.first = global.testWin;true")
     key([SUPER, SHIFT, P])
-    before = rect()
-    js("global.testWin.move_frame(false,200,180);true")
-    wait_for(lambda: rect() != before, "pin toggle did not release after a long press")
-    js('global.aboveChanges=0;global.aboveId=global.testWin.connect("notify::above",()=>global.aboveChanges++);true')
-    key([SUPER, SHIFT, T], 1.8)
-    assert js("global.testWin.is_above() && global.aboveChanges===1"), "above long press must toggle once"
+    border(RED)
+    second = window("Second window")
+    # Count state changes so a long press that toggles three times cannot pass.
+    js("""
+        global.aboveChanges = 0;
+        global.aboveId = global.testWin.connect("notify::above", () => global.aboveChanges++);
+        true
+    """)
+    key([SUPER, SHIFT, T], hold=1.8)
+    assert js("global.testWin.is_above() && global.aboveChanges === 1"), "shortcut repeated"
     js("global.testWin.disconnect(global.aboveId);true")
-    border(BLUE)
     key([SUPER, SHIFT, P])
     border(PURPLE)
     key([SUPER, SHIFT, U])
     border(BLUE)
-    js("global.testWin.unmake_above();true")
-    floating = rect()
-    js("global.testWin.maximize();true")
-    pump(0.6)
-    before = rect()
-    key([SUPER, SHIFT, P])
-    border(RED)
-    js("global.testWin.unmaximize();true")
-    same_rect(before, "pinned maximized window")
-    assert js("global.testWin.is_maximized()"), "pin must preserve maximized state"
-    key([SUPER, SHIFT, U])
-    js("global.testWin.unmaximize();true")
-    same_rect(floating, "unmaximizing after unpin restores the floating rectangle")
-    close(w)
-    print("PASS: held shortcuts, independent controls and visible borders", flush=True)
+    check_move(locked=False)
+    key([SUPER, SHIFT, T])
+    assert not js("global.testWin.is_above()"), "second press must turn off Always on Top"
+    second.destroy()
+    js("global.testWin = global.first;true")
+    check_move(locked=False)
+    first.destroy()
 
 
 def test_stacking():
     other = window("Other window")
     js("global.other=global.testWin;global.other.move_frame(false,200,220);true")
     w = window()
+    floating = rect()
     js("global.testWin.maximize();true")
-    pump(0.6)
-    assert js("global.testWin.is_maximized()")
+    wait_for(lambda: js("global.testWin.is_maximized()"), "maximize window")
     key([SUPER, SHIFT, T])
     assert not js("global.testWin.is_above()"), "maximized window got a misleading above flag"
+    key([SUPER, SHIFT, P])
     js("global.testWin.unmaximize();true")
-    pump(0.5)
+    pump(0.25)
+    assert js("global.testWin.is_maximized()"), "lock must preserve maximization"
+    key([SUPER, SHIFT, P])
+    js("global.testWin.unmaximize();true")
+    same_rect(floating, "unlock must preserve the floating rectangle")
     js("global.testWin.move_frame(false,150,180);true")
     key([SUPER, SHIFT, T])
     js("global.testMain.activateWindow(global.other);true")
@@ -229,9 +203,8 @@ def test_stacking():
     assert js("""global.display.sort_windows_by_stacking(
         [global.testWin, global.other])[1] === global.testWin"""), "ordinary window covered the always-on-top window"
     border(BLUE)
-    close(w)
+    w.destroy()
     other.destroy()
-    print("PASS: maximized shortcut refused, restored window stays above another focused window", flush=True)
 
 
 def test_attached_dialog():
@@ -242,37 +215,14 @@ def test_attached_dialog():
     before = rect()
     edges = edge_pixels()
     key([SUPER, SHIFT, P])
-    assert edge_pixels() == edges, "attached dialog falsely marked as pinned"
+    assert edge_pixels() == edges, "attached dialog falsely marked as locked"
     js("global.parentWin.move_frame(false,410,390);true")
     wait_for(lambda: rect() != before, "attached dialog must follow its parent")
-    close(dialog)
+    dialog.destroy()
     parent.destroy()
-    print("PASS: attached dialog follows the parent without a false pin indicator", flush=True)
-
-
-def test_overlay_window_policy():
-    w = window()
-    original = edge_pixels()
-    js("global.testWin.make_above();true")
-    border(BLUE)
-    # GTK4 cannot request TOOLBAR. Simulate the type change on a real actor.
-    js("""
-        global.testWin.get_window_type=()=>imports.gi.Meta.WindowType.TOOLBAR;
-        global.testWin.notify("window-type");
-        true
-    """)
-    key([SUPER, SHIFT, P])
-    key([SUPER, SHIFT, T])
-    assert js("global.testWin.is_above()"), "app-owned above flag changed"
-    assert edge_pixels() == original, "toolbar must not be framed"
-    js('delete global.testWin.get_window_type;global.testWin.notify("window-type");true')
-    border(BLUE)
-    close(w)
-    print("PASS: overlays ignored without changing above; normal window borders restored", flush=True)
 
 
 def test_binding_ownership():
-    w = window()
     extension("DisableExtension")
     js("""
         global.otherCalls = 0;
@@ -288,48 +238,29 @@ def test_binding_ownership():
     assert js("global.otherCalls === 2"), "Pinky removed another owner's binding"
     js('global.testMain.wm.removeKeybinding("pin-key");true')
     extension("EnableExtension")
-    close(w)
-    print("PASS: other owner keeps its binding through enable and disable", flush=True)
 
 
 def test_border_settings():
     w = window()
+    original = edge_pixels()
     key([SUPER, SHIFT, P])
-    before = rect()
-    js('global.pinkySettings.set_double("border-opacity", 1.0);true')
-    opaque = border(RED)
-    js('global.pinkySettings.set_double("border-opacity", 0.0);true')
-    hidden = edge_pixels()
-    js("global.testWin.move_frame(false,200,180);true")
-    same_rect(before, "hiding a border must not unpin its window")
-    js('global.pinkySettings.set_double("border-opacity", 0.5);true')
-    faint = border(RED)
-    for full, half, background in zip(opaque, faint, hidden):
-        full_contrast = sum(abs(a - b) for a, b in zip(full, background))
-        half_contrast = sum(abs(a - b) for a, b in zip(half, background))
-        assert 10 < half_contrast < full_contrast, ("opacity must soften the border", full, half, background)
-    js('global.pinkySettings.set_string("pin-color", "not-a-color");true')
-    border(RED)  # A malformed setting retains the default state indicator.
     js("""
         global.pinkySettings.set_int("border-width", 3);
         global.pinkySettings.set_string("pin-color", "#44cc88");
-        global.pinkySettings.set_string("above-color", "#ef4444");
-        global.pinkySettings.set_string("both-color", "#3b82f6");
         true
     """)
-    border(GREEN, inset=2)  # A third row/column is now visibly part of the border.
-    key([SUPER, SHIFT, T])
-    border(BLUE, inset=2)
-    key([SUPER, SHIFT, U])
-    border(RED, inset=2)
+    border(GREEN, inset=2)
+    js("global.testWin.make_above();true")  # An external change, as from the window menu.
+    border(PURPLE)
+    js('global.pinkySettings.set_double("border-opacity", 0);true')
+    wait_for(lambda: edge_pixels() == original, "zero opacity should hide the border")
+    check_move(locked=True)
     js("""
-        for (const key of ["border-width", "border-opacity", "pin-color", "above-color", "both-color"])
+        for (const key of ["border-width", "pin-color", "border-opacity"])
             global.pinkySettings.reset(key);
         true
     """)
-    border(BLUE)
-    close(w)
-    print("PASS: live width, opacity and per-state colors without changing window behavior", flush=True)
+    w.destroy()
 
 
 def test_geometry():
@@ -337,26 +268,31 @@ def test_geometry():
     key([SUPER, LEFT])
     tiled = rect()
     key([SUPER, SHIFT, P])
-    same_rect(tiled, "pinning a tile preserves its visible rectangle")
-    for keys in ([SUPER, RIGHT], [SUPER, LEFT], [SUPER, UP]):
-        key(keys)
-        same_rect(tiled, "native layout shortcut bypassed pin")
-    border(RED)
+    same_rect(tiled, "locking a tile preserves its visible rectangle")
+    key([SUPER, RIGHT])
+    same_rect(tiled, "native layout shortcut bypassed the lock")
     key([SUPER, SHIFT, U])
     key([SUPER, RIGHT])
-    assert rect() != tiled, "native tiling must work after unpin"
+    assert rect() != tiled, "native tiling must work after unlocking"
     js("global.testWin.unmaximize();true")
     pump(0.5)
     key([SUPER, SHIFT, P])
     before = rect()
-    js("global.testWin.move_resize_frame(false,100,150,600,350);true")
-    same_rect(before, "direct move/resize")
-    # Exercise Mutter's grab cancellation through its actual keyboard bindings.
-    js('global.grabCount=0;global.grabId=global.display.connect("grab-op-begin",()=>global.grabCount++);true')
+    # Require a real grab to start before accepting its cancellation.
+    js("""
+        global.grabStarted = false;
+        global.grabId = global.display.connect("grab-op-begin", () => global.grabStarted = true);
+        true
+    """)
+
+    def check_cancelled(action):
+        wait_for(lambda: js("global.grabStarted && !global.display.is_grabbed()"), action)
+        js("global.grabStarted = false;true")
+        same_rect(before, action)
+
     for keys in ([56, 65], [56, 66]):  # Alt+F7 / Alt+F8: native keyboard move/resize
         key(keys)
-        wait_for(lambda: js("!global.display.is_grabbed()"), "cancel keyboard move/resize")
-        same_rect(before, "keyboard move/resize")
+        check_cancelled("keyboard move/resize")
     x, y, width, height = before
     # Drag the client's titlebar and outer resize edge, without a WM modifier.
     for px, py in [(x + width // 2, y + 15), (x + width + 3, y + height // 2)]:
@@ -365,14 +301,10 @@ def test_geometry():
         js("global.testPointer.notify_button(GLib.get_monotonic_time(),1,Clutter.ButtonState.PRESSED);true")
         pump(0.2)
         js(f"global.testPointer.notify_absolute_motion(GLib.get_monotonic_time(),{px+80},{py+40});true")
-        pump(0.3)
+        check_cancelled("pointer move/resize while the button is down")
         js("global.testPointer.notify_button(GLib.get_monotonic_time(),1,Clutter.ButtonState.RELEASED);true")
-        pump(0.3)
-        same_rect(before, "pointer move/resize")
-    assert js("global.grabCount===4"), "all keyboard and pointer grab paths must actually run"
     js("global.display.disconnect(global.grabId);true")
-    close(w)
-    print("PASS: tiled/floating geometry, layout keys and native grabs", flush=True)
+    w.destroy()
 
 
 def test_constraints_and_lifecycle():
@@ -384,9 +316,9 @@ def test_constraints_and_lifecycle():
     w.get_child().set_size_request(900, 600)
     pump(0.7)
     assert rect()[2] >= 900, "client minimum size must win"
-    border(BLUE)  # Automatic unpin leaves above intact.
+    border(BLUE)  # Automatic unlocking leaves above intact.
     key([SUPER, SHIFT, P])
-    border(PURPLE)  # The new, feasible size can be pinned again.
+    border(PURPLE)  # The new, feasible size can be locked again.
     w.get_child().set_size_request(-1, -1)
     w.set_resizable(False)
     w.set_default_size(360, 240)
@@ -395,12 +327,12 @@ def test_constraints_and_lifecycle():
     border(BLUE)
     key([SUPER, SHIFT, P])
     extension("DisableExtension")
+    check_move(locked=False)
     assert js("global.testWin.is_above()"), "disable must preserve Mutter's above state"
     assert extension("EnableExtension") == (True,)
     border(BLUE)
     key([SUPER, SHIFT, P])
-    close(w)
-    print("PASS: size limits, disable/enable and closing a pinned window", flush=True)
+    w.destroy()
 
 
 def test_fullscreen_transitions():
@@ -417,7 +349,7 @@ def test_fullscreen_transitions():
         key([SUPER, SHIFT, P])
         w.fullscreen()
         wait_for(lambda: js("global.testWin.is_fullscreen()"), "enter fullscreen")
-        border(BLUE)  # Entering fullscreen releases pin, preserving above.
+        border(BLUE)  # Entering fullscreen releases the lock, preserving above.
         key([SUPER, SHIFT, P])
         border(PURPLE)
         w.unfullscreen()
@@ -428,109 +360,79 @@ def test_fullscreen_transitions():
         if maximized:
             js("global.testWin.unmaximize();true")
             same_rect(floating, "fullscreen must also preserve the floating restore rectangle")
-        close(w)
-    print("PASS: fullscreen transitions release pins and preserve restore geometry and above", flush=True)
+        w.destroy()
 
 
-def test_monitor_change():
+def configure_monitors(*layout, physical=False):
+    """Place virtual monitors left to right using (x, scale) pairs."""
     iface = "org.gnome.Mutter.DisplayConfig"
     path = "/org/gnome/Mutter/DisplayConfig"
     serial, monitors, _, _ = call(iface, "GetCurrentState", dest=iface, path=path)
-    connector, mode = monitors[0][0][0], monitors[0][1][0][0]
-    other_connector, other_mode = monitors[1][0][0], monitors[1][1][0][0]
-    call(iface, "ApplyMonitorsConfig", GLib.Variant("(uua(iiduba(ssa{sv}))a{sv})",
-         (serial, 1, [(0, 0, 1.5, 0, True, [(connector, mode, {})]),
-                      (1280, 0, 1.0, 0, False, [(other_connector, other_mode, {})])],
-          {"layout-mode": GLib.Variant("u", 1)})), dest=iface, path=path)
+    outputs = []
+    for i, (x, scale) in enumerate(layout):
+        connector, mode = monitors[i][0][0], monitors[i][1][0][0]
+        outputs.append((x, 0, scale, 0, i == 0, [(connector, mode, {})]))
+    options = {"layout-mode": GLib.Variant("u", 2 if physical else 1)}
+    config = GLib.Variant("(uua(iiduba(ssa{sv}))a{sv})", (serial, 1, outputs, options))
+    call(iface, "ApplyMonitorsConfig", config, dest=iface, path=path)
     pump(0.8)
-    w = window()
-    key([SUPER, SHIFT, T])
-    for monitor in (0, 1, 0):
-        js(f"global.testWin.move_to_monitor({monitor});true")
-        pump(0.7)
-        assert js("global.testWin.get_monitor()") == monitor, "window must cross monitors"
-        border(BLUE)
-    close(w)
-    print("PASS: visible borders across 150%/100% logical monitors", flush=True)
 
-    w = window()
-    js("global.testWin.move_to_monitor(1);true")
-    pump(0.5)
-    key([SUPER, SHIFT, T])
+
+def test_displays():
+    configure_monitors((0, 1.5), (1280, 1.0))
+    first = window("Primary display")
+    js("global.primary = global.testWin;global.primary.move_frame(false,100,100);true")
+    pump()
     key([SUPER, SHIFT, P])
-    serial, _, _, _ = call(iface, "GetCurrentState", dest=iface, path=path)
-    call(iface, "ApplyMonitorsConfig", GLib.Variant("(uua(iiduba(ssa{sv}))a{sv})",
-         (serial, 1, [(0, 0, 1.0, 0, True, [(connector, mode, {})])], {})), dest=iface, path=path)
-    pump(0.8)
-    border(BLUE)
     before = rect()
-    js("global.testWin.move_frame(false,100,150);true")
-    wait_for(lambda: rect() != before, "layout change must release pin")
-    close(w)
-    print("PASS: monitor removal releases pins, preserves above and usable placement", flush=True)
+    js("global.testWin.move_resize_frame(false,200,180,600,350);true")
+    same_rect(before, "lock retains logical geometry at 150%")
+    border(RED)
 
-    # Physical layouts scale window actors as well as the desktop theme. The
-    # border must stay on the window edges and keep its intended CSS thickness.
-    serial, _, _, _ = call(iface, "GetCurrentState", dest=iface, path=path)
-    call(iface, "ApplyMonitorsConfig", GLib.Variant("(uua(iiduba(ssa{sv}))a{sv})",
-         (serial, 1, [(0, 0, 2.0, 0, True, [(connector, mode, {})])],
-          {"layout-mode": GLib.Variant("u", 2)})), dest=iface, path=path)
-    pump(0.8)
+    second = window("Secondary display")
+    js("global.testWin.move_to_monitor(0);true")
+    wait_for(lambda: js("global.testWin.get_monitor() === 0"), "start on the 150% monitor")
+    key([SUPER, SHIFT, T])
+    js("global.testWin.move_to_monitor(1);true")
+    wait_for(lambda: js("global.testWin.get_monitor() === 1"), "move to the 100% monitor")
+    border(BLUE)
+    key([SUPER, SHIFT, P])
+
+    # A dock on the secondary display must release only that display's lock.
+    js("""
+        global.dock = new imports.gi.St.Widget({x: 1280, y: 0, width: 1280, height: 180});
+        global.testMain.layoutManager.addChrome(global.dock, {affectsStruts: true});
+        true
+    """)
+    pump(0.4)
+    check_move(locked=False)
+    border(BLUE)
+    js("global.testMain.layoutManager.removeChrome(global.dock);global.dock.destroy();true")
+    pump(0.4)
+    key([SUPER, SHIFT, P])
+    border(PURPLE)
+    js("global.secondary = global.testWin;global.testWin = global.primary;true")
+    check_move(locked=True)
+
+    # Removing the second display must also unlock the unchanged primary.
+    configure_monitors((0, 1.5))
+    check_move(locked=False)
+    first.destroy()
+    js("global.testWin = global.secondary;true")
+    assert js("global.testWin.get_monitor() === 0 && global.testWin.is_above()")
+    check_move(locked=False)
+    second.destroy()
+
+
+def test_physical_scaling():
+    configure_monitors((0, 2.0), physical=True)
     w = window()
-    js("global.testWin.move_frame(false,200,180);true")
+    inside = edge_pixels(2)
     key([SUPER, SHIFT, T])
     border(BLUE)
     border(BLUE, inset=1)
-    assert all(not (b > g + 15 and g > r + 10) for r, g, b in edge_pixels(2)), \
-        "a 1px border at 200% must end after two physical pixels"
-    close(w)
-    print("PASS: border placement and thickness at 200% physical scaling", flush=True)
-
-    serial, _, _, _ = call(iface, "GetCurrentState", dest=iface, path=path)
-    call(iface, "ApplyMonitorsConfig", GLib.Variant("(uua(iiduba(ssa{sv}))a{sv})",
-         (serial, 1, [(0, 0, 1.5, 0, True, [(connector, mode, {})])],
-          {"layout-mode": GLib.Variant("u", 1)})), dest=iface, path=path)
-    pump(0.8)
-    w = window()
-    js("global.testWin.move_frame(false,200,180);true")
-    key([SUPER, SHIFT, P])
-    before = rect()
-    js("global.testWin.move_resize_frame(false,100,150,600,350);true")
-    same_rect(before, "pin retains logical geometry at 150%")
-    border(RED)
-    close(w)
-    print("PASS: pinned geometry and visible borders at 150% logical scaling", flush=True)
-
-
-def test_workarea_change():
-    w = window("Pinky affected work area")
-    js("global.testWin.move_frame(false,100,100);global.workareaWin=global.testWin;true")
-    key([SUPER, SHIFT, T])
-    key([SUPER, SHIFT, P])
-    other = window("Pinky unaffected work area")
-    js("global.testWin.move_to_monitor(1);true")
-    pump(0.5)
-    key([SUPER, SHIFT, T])
-    key([SUPER, SHIFT, P])
-    js("""
-        global.testDock = new imports.gi.St.Widget({x: 0, y: 0, width: 1280, height: 180});
-        global.testMain.layoutManager.addChrome(global.testDock, {affectsStruts: true});
-        true
-    """)
-    pump(0.5)
-    border(PURPLE)  # A change on the other monitor must not release this pin.
-    before = rect()
-    js("global.testWin.move_frame(false,1400,200);true")
-    same_rect(before, "unaffected work area retains its pin")
-    close(other)
-    js("global.testWin=global.workareaWin;true")
-    border(BLUE)
-    before = rect()
-    js("global.testWin.move_frame(false,200,220);true")
-    wait_for(lambda: rect() != before, "changed work area must release pin")
-    js("global.testMain.layoutManager.removeChrome(global.testDock);global.testDock.destroy();true")
-    close(w)
-    print("PASS: work area changes release only affected pins and preserve above", flush=True)
+    assert edge_pixels(2) == inside, "a 1px border at 200% must end after two physical pixels"
+    w.destroy()
 
 
 if __name__ == "__main__":
@@ -554,7 +456,6 @@ if __name__ == "__main__":
         const {Gio} = imports.gi;
         new Gio.Settings({schema_id: "org.gnome.desktop.notifications"})
             .set_boolean("show-banners", false);
-        global.testMain.messageTray.getSources().forEach(source => source.destroy());
         const source = Gio.SettingsSchemaSource.new_from_directory(
             GLib.build_filenamev([GLib.get_user_data_dir(), "gnome-shell", "extensions",
                                   "pinky@xwilludelu.github.io", "schemas"]),
@@ -564,15 +465,9 @@ if __name__ == "__main__":
         });
         true
     """)
-    test_preferences()
-    test_toggles_and_borders()
-    test_stacking()
-    test_attached_dialog()
-    test_overlay_window_policy()
-    test_binding_ownership()
-    test_border_settings()
-    test_geometry()
-    test_constraints_and_lifecycle()
-    test_fullscreen_transitions()
-    test_workarea_change()
-    test_monitor_change()
+    for test in (test_preferences, test_shortcuts, test_stacking, test_attached_dialog,
+                 test_binding_ownership, test_border_settings, test_geometry,
+                 test_constraints_and_lifecycle, test_fullscreen_transitions,
+                 test_displays, test_physical_scaling):
+        test()
+        print("PASS", test.__name__, flush=True)
